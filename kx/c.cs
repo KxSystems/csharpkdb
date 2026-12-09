@@ -180,6 +180,43 @@ namespace kx
             bool uds,
             IpVersionPreference ipVersionPreference)
         {
+            ValidateConnectionArguments(host, port, userPassword, uds);
+            _maxBufferSize = maxBufferSize;
+            _socket = CreateSocket(uds, ipVersionPreference);
+            try
+            {
+                if(uds)
+                    _socket.Connect(UnixEndpoint(host));
+                else
+                    _socket.Connect(host, port);
+
+                _isLoopback = IsLocalSocket(_socket, uds);
+                _clientStream = new NetworkStream(_socket);
+                if (tlsOptions != null && tlsOptions.Enabled)
+                {
+                    var ssl = CreateTlsStream(_clientStream, tlsOptions);
+                    _clientStream = ssl;
+                    ssl.AuthenticateAsClient(tlsOptions.TargetHost ?? host,
+                        tlsOptions.ClientCertificates, tlsOptions.EnabledSslProtocols ?? SslProtocols.None,
+                        CheckRevocation(tlsOptions));
+                }
+
+                byte[] login = EncodeLogin(userPassword);
+                _clientStream.Write(login, 0, login.Length);
+                if (_clientStream.Read(login, 0, 1) != 1)
+                    throw new KException("access");
+                _versionNumber = Math.Min(login[0], (byte)3);
+            }
+            catch
+            {
+                _socket.Dispose();
+                _clientStream?.Dispose();
+                throw;
+            }
+        }
+
+        private static void ValidateConnectionArguments(string host, int port, string userPassword, bool uds)
+        {
             if (host == null)
             {
                 throw new ArgumentNullException(nameof(host),
@@ -195,67 +232,62 @@ namespace kx
                 throw new ArgumentNullException(nameof(userPassword),
                     $"Unable to initialise c. {nameof(userPassword)} parameter cannot be null");
             }
+        }
 
-            _maxBufferSize = maxBufferSize;
-            if(uds)
+        private static Socket CreateSocket(bool uds, IpVersionPreference preference)
+        {
+            if (uds)
             {
 #if NETSTANDARD2_1_OR_GREATER || NETCOREAPP2_1_OR_GREATER
-                _socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.IP);
-                _socket.Connect(new UnixDomainSocketEndPoint(host));
-                _isLoopback = true;
+                return new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.IP);
 #else
                 throw new PlatformNotSupportedException("Unix Domain Sockets are not supported by this target framework.");
 #endif
             }
-            else
+            switch (preference)
             {
-                switch (ipVersionPreference)
-                {
-                    case (IpVersionPreference.IPv4):
-                        _socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-                        break;
-                    case (IpVersionPreference.IPv6):
-                        _socket = new Socket(AddressFamily.InterNetworkV6, SocketType.Stream, ProtocolType.Tcp);
-                        break;
-                    case (IpVersionPreference.DualStack):
-                        _socket = new Socket(SocketType.Stream, ProtocolType.Tcp);
-                        break;
-                }
-                _socket.Connect(host, port);
-                _isLoopback = IPAddress.IsLoopback(
-                    ((IPEndPoint)_socket.RemoteEndPoint).Address);
+                case IpVersionPreference.IPv4:
+                    return new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+                case IpVersionPreference.IPv6:
+                    return new Socket(AddressFamily.InterNetworkV6, SocketType.Stream, ProtocolType.Tcp);
+                case IpVersionPreference.DualStack:
+                    return new Socket(SocketType.Stream, ProtocolType.Tcp);
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(preference));
             }
-            _clientStream = new NetworkStream(_socket);
-            if (tlsOptions != null && tlsOptions.Enabled)
-            {
-                var sslStream = new SslStream(
-                    _clientStream,
-                    leaveInnerStreamOpen: false,
-                    tlsOptions.RemoteCertificateValidationCallback,
-                    tlsOptions.LocalCertificateSelectionCallback);
-                var targetHost = tlsOptions.TargetHost ?? host;
-                var clientCertificates = tlsOptions.ClientCertificates;
-                var enabledSslProtocols = tlsOptions.EnabledSslProtocols ?? SslProtocols.None;
-                var checkCertificateRevocation =
-                    tlsOptions.CertificateRevocationCheckMode.HasValue &&
-                    tlsOptions.CertificateRevocationCheckMode.Value != X509RevocationMode.NoCheck;
+        }
 
-                sslStream.AuthenticateAsClient(
-                    targetHost,
-                    clientCertificates,
-                    enabledSslProtocols,
-                    checkCertificateRevocation);
-                _clientStream = sslStream;
-            }
-            _writeBuffer = new byte[2 + userPassword.Length];
-            _writePosition = 0;
-            w(userPassword + "\u0003");
-            _clientStream.Write(_writeBuffer, 0, _writePosition);
-            if (_clientStream.Read(_writeBuffer, 0, 1) != 1)
-            {
-                throw new KException("access");
-            }
-            _versionNumber = Math.Min(_writeBuffer[0], (byte)3);
+        private static EndPoint UnixEndpoint(string path)
+        {
+#if NETSTANDARD2_1_OR_GREATER || NETCOREAPP2_1_OR_GREATER
+            return new UnixDomainSocketEndPoint(path);
+#else
+            _ = path; // This target cannot use the socket path.
+            throw new PlatformNotSupportedException("Unix Domain Sockets are not supported by this target framework.");
+#endif
+        }
+
+        private static bool IsLocalSocket(Socket socket, bool uds) =>
+            uds || IPAddress.IsLoopback(((IPEndPoint)socket.RemoteEndPoint).Address);
+
+        private static SslStream CreateTlsStream(Stream stream, KdbTlsOptions options) =>
+            new SslStream(stream, false, options.RemoteCertificateValidationCallback,
+                options.LocalCertificateSelectionCallback);
+
+        private static bool CheckRevocation(KdbTlsOptions options) =>
+            options.CertificateRevocationCheckMode.HasValue && options.CertificateRevocationCheckMode.GetValueOrDefault() != X509RevocationMode.NoCheck;
+
+        private static byte[] EncodeLogin(string userPassword)
+        {
+            // The existing wire format terminates at the first NUL.
+            string login = userPassword + "\u0003";
+            int length = login.IndexOf('\0');
+            if (length >= 0)
+                login = login.Substring(0, length);
+            Encoding encoding = e;
+            var bytes = new byte[encoding.GetByteCount(login) + 1];
+            encoding.GetBytes(login, 0, login.Length, bytes, 0);
+            return bytes;
         }
 
         /// <summary>
