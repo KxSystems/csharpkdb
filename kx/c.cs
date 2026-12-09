@@ -214,6 +214,140 @@ namespace kx
                 throw;
             }
         }
+        
+        /// <summary>Connects over TCP using the current user's name and a connection deadline.</summary>
+        public static Task<c> ConnectAsync(string host, int port, TimeSpan timeout,
+            CancellationToken cancellationToken = default) =>
+            ConnectAsync(host, port, Environment.UserName, timeout, cancellationToken: cancellationToken);
+
+        /// <summary>Connects over TCP and completes TLS (if enabled) and the kdb+ login within one timeout.</summary>
+        public static Task<c> ConnectAsync(string host, int port, string userPassword, TimeSpan timeout,
+            int maxBufferSize = DefaultMaxBufferSize,
+            KdbTlsOptions tlsOptions = null, IpVersionPreference ipVersionPreference = IpVersionPreference.IPv4,
+            CancellationToken cancellationToken = default) =>
+            OpenAsync(host, port, userPassword, timeout, maxBufferSize, tlsOptions,
+                ipVersionPreference, false, cancellationToken);
+
+        /// <summary>Connects over a Unix-domain socket and completes the kdb+ login within one timeout.</summary>
+        public static Task<c> ConnectAsync(string file, string userPassword, TimeSpan timeout,
+            int maxBufferSize = DefaultMaxBufferSize,
+            KdbTlsOptions tlsOptions = null, CancellationToken cancellationToken = default) =>
+            OpenAsync(file, 0, userPassword, timeout, maxBufferSize, tlsOptions,
+                IpVersionPreference.IPv4, true, cancellationToken);
+
+        /// <summary>Synchronously connects over TCP using the current user's name and a connection deadline.</summary>
+        public static c Connect(string host, int port, TimeSpan timeout,
+            CancellationToken cancellationToken = default) =>
+            ConnectAsync(host, port, timeout, cancellationToken).GetAwaiter().GetResult();
+
+        /// <summary>Synchronously connects over TCP with a deadline for the entire connection attempt.</summary>
+        public static c Connect(string host, int port, string userPassword, TimeSpan timeout,
+            int maxBufferSize = DefaultMaxBufferSize,
+            KdbTlsOptions tlsOptions = null, IpVersionPreference ipVersionPreference = IpVersionPreference.IPv4,
+            CancellationToken cancellationToken = default) =>
+            ConnectAsync(host, port, userPassword, timeout, maxBufferSize,
+                tlsOptions, ipVersionPreference, cancellationToken).GetAwaiter().GetResult();
+
+        /// <summary>Synchronously connects over a Unix-domain socket with a connection deadline.</summary>
+        public static c Connect(string file, string userPassword, TimeSpan timeout,
+            int maxBufferSize = DefaultMaxBufferSize,
+            KdbTlsOptions tlsOptions = null, CancellationToken cancellationToken = default) =>
+            ConnectAsync(file, userPassword, timeout, maxBufferSize,
+                tlsOptions, cancellationToken).GetAwaiter().GetResult();
+
+        private c(Socket socket, Stream stream, int maxBufferSize, byte version, bool uds)
+        {
+            _socket = socket;
+            _clientStream = stream;
+            _maxBufferSize = maxBufferSize;
+            _versionNumber = Math.Min(version, (byte)3);
+            _isLoopback = IsLocalSocket(socket, uds);
+        }
+
+        private static async Task<c> OpenAsync(string host, int port, string userPassword, TimeSpan timeout,
+            int maxBufferSize, KdbTlsOptions tlsOptions, IpVersionPreference preference, bool uds,
+            CancellationToken cancellationToken)
+        {
+            ValidateConnectionArguments(host, port, userPassword, uds);
+            if (timeout != Timeout.InfiniteTimeSpan &&
+                (timeout < TimeSpan.Zero || timeout.TotalMilliseconds > int.MaxValue))
+                throw new ArgumentOutOfRangeException(nameof(timeout));
+
+            cancellationToken.ThrowIfCancellationRequested();
+            if (timeout == TimeSpan.Zero)
+                throw new TimeoutException("The kdb+ connection attempt timed out.");
+
+            // One winner owns the outcome, including the race between login success and expiry.
+            var result = new TaskCompletionSource<c>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using (var deadline = new CancellationTokenSource())
+            using (cancellationToken.Register(() => result.TrySetCanceled(cancellationToken)))
+            using (deadline.Token.Register(() => result.TrySetException(
+                new TimeoutException("The kdb+ connection attempt timed out."))))
+            {
+                if (timeout != Timeout.InfiniteTimeSpan)
+                    deadline.CancelAfter((int)Math.Ceiling(timeout.TotalMilliseconds));
+
+                var socket = CreateSocket(uds, preference);
+                try
+                {
+                    // Some framework implementations and user-supplied TLS callbacks can
+                    // execute synchronously before returning a Task. Keep them off the caller.
+                    _ = Task.Run(() => CompleteLoginAsync(socket, host, port, uds, userPassword,
+                        maxBufferSize, tlsOptions, result));
+                    return await result.Task.ConfigureAwait(false);
+                }
+                catch
+                {
+                    // Abort pending I/O even on frameworks without cancellable connect or TLS.
+                    socket.Dispose();
+                    throw;
+                }
+            }
+        }
+
+        private static async Task CompleteLoginAsync(Socket socket, string host, int port, bool uds,
+            string userPassword, int maxBufferSize, KdbTlsOptions tlsOptions, TaskCompletionSource<c> result)
+        {
+            try
+            {
+                Stream stream = null;
+                try
+                {
+                    if (result.Task.IsCompleted)
+                        return;
+                    if (uds)
+                        await socket.ConnectAsync(UnixEndpoint(host)).ConfigureAwait(false);
+                    else
+                        await socket.ConnectAsync(host, port).ConfigureAwait(false);
+
+                    stream = new NetworkStream(socket);
+                    if (tlsOptions != null && tlsOptions.Enabled)
+                    {
+                        var ssl = CreateTlsStream(stream, tlsOptions);
+                        stream = ssl;
+                        await ssl.AuthenticateAsClientAsync(tlsOptions.TargetHost ?? host,
+                            tlsOptions.ClientCertificates, tlsOptions.EnabledSslProtocols ?? SslProtocols.None,
+                            CheckRevocation(tlsOptions)).ConfigureAwait(false);
+                    }
+
+                    byte[] login = EncodeLogin(userPassword);
+                    await stream.WriteAsync(login, 0, login.Length).ConfigureAwait(false);
+                    if (await stream.ReadAsync(login, 0, 1).ConfigureAwait(false) != 1)
+                        throw new KException("access");
+                    if (result.TrySetResult(new c(socket, stream, maxBufferSize, login[0], uds)))
+                        stream = null; // Ownership passed to the caller.
+                }
+                finally
+                {
+                    stream?.Dispose();
+                }
+            }
+            catch (Exception error)
+            {
+                // A late failure is observed here even if the caller has already timed out.
+                result.TrySetException(error);
+            }
+        }
 
         private static void ValidateConnectionArguments(string host, int port, string userPassword, bool uds)
         {
