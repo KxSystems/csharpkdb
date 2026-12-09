@@ -23,6 +23,51 @@ The class provides a number of other features explored in the following sections
 
 Connections default to using IPv4. Passing `IpVersionPreference` to the constructor can be used to specify whether IPv6 should be used. The DualStack option create a dual socket so both IPv4 and IPv6 will be tried on a connection, if the operating system supports it.
 
+### Connection timeouts and cancellation
+
+Use `c.ConnectAsync` when the caller needs to stay responsive while opening a connection.
+The timeout covers hostname resolution, socket connection, optional TLS authentication, sending the
+kdb+ credentials, and waiting for the server's one-byte capability reply. All stages share one
+time budget. A successful call returns a logged-in connection.
+
+```csharp
+using (var connection = await c.ConnectAsync("localhost", 5001, "user:password",
+    timeout: TimeSpan.FromSeconds(5), cancellationToken: stoppingToken))
+{
+    object result = await connection.kAsync("2+2");
+}
+```
+
+`stoppingToken` is a `System.Threading.CancellationToken` supplied by your application.
+Omit it when only a deadline is needed. For a synchronous caller, `c.Connect` accepts the
+same arguments and blocks until login completes, the attempt fails, or cancellation is requested.
+
+```csharp
+using (var connection = c.Connect("localhost", 5001, TimeSpan.FromSeconds(5)))
+{
+    object result = connection.k("2+2");
+}
+```
+
+The host/port overload without credentials uses `Environment.UserName`. The overload with explicit
+credentials also accepts `maxBufferSize`, `tlsOptions` (for example, `KdbTls.Default("db.example.com")`),
+and `ipVersionPreference`. TCP defaults to IPv4. On supported targets the Unix-domain socket overload
+takes a file path and credentials, for example
+`await c.ConnectAsync("/tmp/kx.5001", "user:password", TimeSpan.FromSeconds(5))`.
+
+| Condition | Result |
+| --- | --- |
+| The deadline expires before login completes | The socket is closed and the caller receives `TimeoutException`. |
+| The application's token is cancelled during setup | The socket is closed and the caller receives `OperationCanceledException` carrying that token. |
+| A connection, TLS, or kdb+ login error occurs first | The original exception is propagated, including `KException("access")` when the server closes without a capability reply. |
+| Login succeeds | The library stops the timer and unregisters the setup token. Later queries use their own I/O settings. |
+
+`TimeSpan.Zero` expires immediately. Use `System.Threading.Timeout.InfiniteTimeSpan` for cancellation
+without a deadline. Other negative values and values above `Int32.MaxValue` milliseconds throw
+`ArgumentOutOfRangeException`. Existing constructors continue to connect synchronously with their original
+timeout behaviour. An OS name lookup or a caller-provided certificate callback already in progress may
+finish after cancellation. The attempt cannot subsequently return a usable connection.
+
 ### Connecting using UDS (Unix Domain Sockets)
 
 As an alternative to the standard TCP connection, kdb+ can use UDS. See [here](https://code.kx.com/q/basics/listening-port/#unix-domain-socket) for details.
@@ -219,7 +264,7 @@ They can be used with TCP and Unix-domain socket connections.
 If a synchronous read or write times out, the stream reports an `IOException`.
 The connection is closed before the exception is rethrown because the q IPC message may have been only partially sent or received and the connection can no longer be reused safely.
 
-The properties are set after construction, so they do not apply to establishing the connection, TLS authentication, or the initial q IPC authentication handshake.
+Use [connection timeouts and cancellation](#connection-timeouts-and-cancellation) to limit the time spent establishing the connection and logging in.
 
 ### Asynchronous I/O
 
