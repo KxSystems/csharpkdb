@@ -214,32 +214,205 @@ namespace kx
                 throw;
             }
         }
-        
+
+        private c(Socket socket, Stream stream, int maxBufferSize, byte version, bool isLoopback)
+        {
+            _socket = socket;
+            _clientStream = stream;
+            _maxBufferSize = maxBufferSize;
+            _versionNumber = Math.Min(version, (byte)3);
+            _isLoopback = isLoopback;
+        }
+
+        /// <summary>
+        /// Initialises a new instance of <see cref="c" /> with a specified host and port
+        /// to connect to, a username/password for authentication, an optional maximum buffersize and
+        /// an optional flag indicating whether to use TLS.
+        /// The maximum transmissible message size is 2GB due to a limitation with the maximum array size in C sharp,
+        /// therefore <a href="https://code.kx.com/q/basics/ipc/#handshake">capability 3</a> will be used within the kdb+ handshake.
+        /// </summary>
+        /// <param name="host">The host to connect to.</param>
+        /// <param name="port">The port to connect to.</param>
+        /// <param name="userPassword">The username and passsword, as "username:password" for remote authorisation.</param>
+        /// <param name="maxBufferSize">The maximum buffer size, default is 65536.</param>
+        /// <param name="useTLS">A boolean flag indicating whether or not TLS authentication is enabled, default is false.</param>
+        /// <param name="ipVersionPreference">The IP address family preference to use when establishing a TCP connection.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="host" /> or <paramref name="userPassword" /> was null.</exception>
+        /// <exception cref="ArgumentOutOfRangeException"><paramref name="port" /> must be between <see cref="System.Net.IPEndPoint.MinPort" /> and <see cref="System.Net.IPEndPoint.MaxPort" /></exception>
+        /// <exception cref="KException">Unable to connect to KDB+ process, access denied or process unavailable.</exception>
+        public c(
+            string host,
+            int port,
+            string userPassword,
+            int maxBufferSize = DefaultMaxBufferSize,
+            bool useTLS = false,
+            IpVersionPreference ipVersionPreference = IpVersionPreference.IPv4)
+            : this(host, port, userPassword, maxBufferSize, useTLS ? KdbTls.Default(host) : KdbTlsOptions.Disabled, false, ipVersionPreference)
+        {
+        }
+
+        /// <param name="host">The hostname or IP address of the KDB+ server.</param>
+        /// <param name="port">The TCP port of the KDB+ server.</param>
+        /// <param name="userPassword">The username/password string used for authentication.</param>
+        /// <param name="maxBufferSize">The maximum buffer size used for IPC messages.</param>
+        /// <param name="tlsOptions">The TLS options to use for the connection.</param>
+        /// <param name="ipVersionPreference">The IP address family preference to use when establishing a TCP connection.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="host"/> or <paramref name="userPassword"/> was null.
+        /// </exception>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// <paramref name="port"/> must be between <see cref="IPEndPoint.MinPort"/> and
+        /// <see cref="IPEndPoint.MaxPort"/>.
+        /// </exception>
+        /// <exception cref="KException">
+        /// Unable to connect to the KDB+ process, access denied, or process unavailable.
+        /// </exception>
+        public c(
+            string host,
+            int port,
+            string userPassword,
+            int maxBufferSize,
+            KdbTlsOptions tlsOptions,
+            IpVersionPreference ipVersionPreference = IpVersionPreference.IPv4)
+            : this(host,port,userPassword,maxBufferSize,tlsOptions ?? KdbTlsOptions.Disabled,false,ipVersionPreference)
+        {
+        }
+
+        /// <summary>
+        /// Initialises a new instance of <see cref="c" /> using a Unix Domain Socket connection.
+        /// The maximum transmissible message size is 2GB due to a limitation with the maximum array size in C sharp,
+        /// therefore <a href="https://code.kx.com/q/basics/ipc/#handshake">capability 3</a> will be used within the kdb+ handshake.
+        /// </summary>
+        /// <param name="file">uds file e.g. "/tmp/kx.5010" is the default with kdb+ listening on port 5010</param>
+        /// <param name="userPassword">The username and passsword, as "username:password" for remote authorisation.</param>
+        /// <param name="maxBufferSize">The maximum buffer size, default is 65536.</param>
+        /// <param name="ipVersionPreference">The IP address family preference to use when establishing a TCP connection.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="file" /> or <paramref name="userPassword" /> was null.</exception>
+        /// <exception cref="KException">Unable to connect to KDB+ process, access denied or process unavailable.</exception>
+        /// <exception cref="PlatformNotSupportedException">The current OS does not support Unix Domain Sockets</exception>
+        public c(
+            string file,
+            string userPassword,
+            int maxBufferSize = DefaultMaxBufferSize,
+            IpVersionPreference ipVersionPreference = IpVersionPreference.IPv4)
+            : this(file, 0, userPassword, maxBufferSize, KdbTlsOptions.Disabled, true, ipVersionPreference)
+        {
+        }
+
+        /// <summary>
+        /// Initialises a new instance of <see cref="c"/> using a Unix Domain Socket connection,
+        /// a username/password for authentication, a maximum buffer size, and explicit TLS options.
+        /// </summary>
+        /// <param name="file">The Unix Domain Socket file path.</param>
+        /// <param name="userPassword">The username/password string used for authentication.</param>
+        /// <param name="maxBufferSize">The maximum buffer size used for IPC messages.</param>
+        /// <param name="tlsOptions">The TLS options to use for the connection.</param>
+        /// <param name="ipVersionPreference">The IP address family preference to use when establishing a TCP connection.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="file"/> or <paramref name="userPassword"/> was null.
+        /// </exception>
+        /// <exception cref="KException">
+        /// Unable to connect to the KDB+ process, access denied, or process unavailable.
+        /// </exception>
+        /// <exception cref="PlatformNotSupportedException">
+        /// The current operating system does not support Unix Domain Sockets.
+        /// </exception>
+        public c(
+            string file,
+            string userPassword,
+            int maxBufferSize,
+            KdbTlsOptions tlsOptions,
+            IpVersionPreference ipVersionPreference = IpVersionPreference.IPv4)
+            : this(file, 0, userPassword, maxBufferSize, tlsOptions ?? KdbTlsOptions.Disabled, true, ipVersionPreference)
+        {
+        }
+
+        /// <summary>
+        /// Initialises a new instance of <see cref="c"/>
+        /// </summary>
+        /// <remarks>
+        /// Parameterless constructor intended for unit-testing only and access to global members.
+        /// </remarks>
+        protected c()
+        {
+            _maxBufferSize = DefaultMaxBufferSize;
+            _versionNumber = 3;
+        }
+
+        /// <summary>
+        /// Initialises a new instance of <see cref="c"/> with a specified
+        /// KDB+ version number.
+        /// </summary>
+        /// <param name="versionNumber">The KDB+ version number to use for testing.</param>
+        /// <remarks>
+        /// Test constructor intended for unit-testing only, keep internal.
+        /// </remarks>
+        internal c(int versionNumber)
+        {
+            _maxBufferSize = DefaultMaxBufferSize;
+            _versionNumber = versionNumber;
+        }
+
+        /// <summary>
+        /// Initialises a new instance of <see cref="c"/> with a specified
+        /// client-stream.
+        /// </summary>
+        /// <param name="clientStream">The client-stream.</param>
+        /// <remarks>
+        /// Test constructor intended for unit-testing only, keep internal.
+        /// </remarks>
+        internal c(Stream clientStream)
+            : this(clientStream, 3)
+        {
+
+        }
+
+        /// <summary>
+        /// Initialises a new instance of <see cref="c"/> with a specified
+        /// client-stream and version-number.
+        /// </summary>
+        /// <param name="clientStream">The client-stream.</param>
+        /// <param name="versionNumber">The KDB+ version number to use for testing.</param>
+        /// <remarks>
+        /// Test constructor intended for unit-testing only, keep internal.
+        /// </remarks>
+        internal c(Stream clientStream, int versionNumber)
+        {
+            _clientStream = clientStream;
+            _maxBufferSize = DefaultMaxBufferSize;
+            _versionNumber = versionNumber;
+        }
+
+
         /// <summary>Connects over TCP using the current user's name and a connection deadline.</summary>
         public static Task<c> ConnectAsync(string host, int port, TimeSpan timeout,
             CancellationToken cancellationToken = default) =>
             ConnectAsync(host, port, Environment.UserName, timeout, cancellationToken: cancellationToken);
 
+#pragma warning disable S107 // Keep the public overload and its optional arguments source-compatible.
         /// <summary>Connects over TCP and completes TLS (if enabled) and the kdb+ login within one timeout.</summary>
         public static Task<c> ConnectAsync(string host, int port, string userPassword, TimeSpan timeout,
             int maxBufferSize = DefaultMaxBufferSize,
             KdbTlsOptions tlsOptions = null, IpVersionPreference ipVersionPreference = IpVersionPreference.IPv4,
             CancellationToken cancellationToken = default) =>
-            OpenAsync(host, port, userPassword, timeout, maxBufferSize, tlsOptions,
-                ipVersionPreference, false, cancellationToken);
+            OpenAsync(new ConnectionTarget(host, port, false), userPassword, timeout, maxBufferSize,
+                tlsOptions, ipVersionPreference, cancellationToken);
+#pragma warning restore S107
 
         /// <summary>Connects over a Unix-domain socket and completes the kdb+ login within one timeout.</summary>
         public static Task<c> ConnectAsync(string file, string userPassword, TimeSpan timeout,
             int maxBufferSize = DefaultMaxBufferSize,
             KdbTlsOptions tlsOptions = null, CancellationToken cancellationToken = default) =>
-            OpenAsync(file, 0, userPassword, timeout, maxBufferSize, tlsOptions,
-                IpVersionPreference.IPv4, true, cancellationToken);
+            OpenAsync(new ConnectionTarget(file, 0, true), userPassword, timeout, maxBufferSize,
+                tlsOptions, IpVersionPreference.IPv4, cancellationToken);
 
+#pragma warning disable CA2000 // Each factory returns the client to its caller, which owns disposal.
         /// <summary>Synchronously connects over TCP using the current user's name and a connection deadline.</summary>
         public static c Connect(string host, int port, TimeSpan timeout,
             CancellationToken cancellationToken = default) =>
             ConnectAsync(host, port, timeout, cancellationToken).GetAwaiter().GetResult();
 
+#pragma warning disable S107 // Keep the public overload and its optional arguments source-compatible.
         /// <summary>Synchronously connects over TCP with a deadline for the entire connection attempt.</summary>
         public static c Connect(string host, int port, string userPassword, TimeSpan timeout,
             int maxBufferSize = DefaultMaxBufferSize,
@@ -247,6 +420,7 @@ namespace kx
             CancellationToken cancellationToken = default) =>
             ConnectAsync(host, port, userPassword, timeout, maxBufferSize,
                 tlsOptions, ipVersionPreference, cancellationToken).GetAwaiter().GetResult();
+#pragma warning restore S107
 
         /// <summary>Synchronously connects over a Unix-domain socket with a connection deadline.</summary>
         public static c Connect(string file, string userPassword, TimeSpan timeout,
@@ -254,21 +428,27 @@ namespace kx
             KdbTlsOptions tlsOptions = null, CancellationToken cancellationToken = default) =>
             ConnectAsync(file, userPassword, timeout, maxBufferSize,
                 tlsOptions, cancellationToken).GetAwaiter().GetResult();
+#pragma warning restore CA2000
 
-        private c(Socket socket, Stream stream, int maxBufferSize, byte version, bool uds)
+        private readonly struct ConnectionTarget
         {
-            _socket = socket;
-            _clientStream = stream;
-            _maxBufferSize = maxBufferSize;
-            _versionNumber = Math.Min(version, (byte)3);
-            _isLoopback = IsLocalSocket(socket, uds);
+            public ConnectionTarget(string host, int port, bool usesUnixSocket)
+            {
+                Host = host;
+                Port = port;
+                UsesUnixSocket = usesUnixSocket;
+            }
+
+            public string Host { get; }
+            public int Port { get; }
+            public bool UsesUnixSocket { get; }
         }
 
-        private static async Task<c> OpenAsync(string host, int port, string userPassword, TimeSpan timeout,
-            int maxBufferSize, KdbTlsOptions tlsOptions, IpVersionPreference preference, bool uds,
+        private static async Task<c> OpenAsync(ConnectionTarget target, string userPassword, TimeSpan timeout,
+            int maxBufferSize, KdbTlsOptions tlsOptions, IpVersionPreference preference,
             CancellationToken cancellationToken)
         {
-            ValidateConnectionArguments(host, port, userPassword, uds);
+            ValidateConnectionArguments(target.Host, target.Port, userPassword, target.UsesUnixSocket);
             if (timeout != Timeout.InfiniteTimeSpan &&
                 (timeout < TimeSpan.Zero || timeout.TotalMilliseconds > int.MaxValue))
                 throw new ArgumentOutOfRangeException(nameof(timeout));
@@ -278,7 +458,8 @@ namespace kx
                 throw new TimeoutException("The kdb+ connection attempt timed out.");
 
             // One winner owns the outcome, including the race between login success and expiry.
-            var result = new TaskCompletionSource<c>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var result = new TaskCompletionSource<(Stream Stream, byte Version, bool IsLoopback)>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
             using (var deadline = new CancellationTokenSource())
             using (cancellationToken.Register(() => result.TrySetCanceled(cancellationToken)))
             using (deadline.Token.Register(() => result.TrySetException(
@@ -287,14 +468,18 @@ namespace kx
                 if (timeout != Timeout.InfiniteTimeSpan)
                     deadline.CancelAfter((int)Math.Ceiling(timeout.TotalMilliseconds));
 
-                var socket = CreateSocket(uds, preference);
+#pragma warning disable CA2000 // The returned client owns the socket after successful login.
+                var socket = CreateSocket(target.UsesUnixSocket, preference);
+#pragma warning restore CA2000
                 try
                 {
                     // Some framework implementations and user-supplied TLS callbacks can
                     // execute synchronously before returning a Task. Keep them off the caller.
-                    _ = Task.Run(() => CompleteLoginAsync(socket, host, port, uds, userPassword,
-                        maxBufferSize, tlsOptions, result));
-                    return await result.Task.ConfigureAwait(false);
+                    // The worker checks whether the attempt has ended and releases its stream.
+                    _ = Task.Run(() => CompleteLoginAsync(socket, target, userPassword, tlsOptions, result),
+                        CancellationToken.None);
+                    var login = await result.Task.ConfigureAwait(false);
+                    return new c(socket, login.Stream, maxBufferSize, login.Version, login.IsLoopback);
                 }
                 catch
                 {
@@ -305,8 +490,8 @@ namespace kx
             }
         }
 
-        private static async Task CompleteLoginAsync(Socket socket, string host, int port, bool uds,
-            string userPassword, int maxBufferSize, KdbTlsOptions tlsOptions, TaskCompletionSource<c> result)
+        private static async Task CompleteLoginAsync(Socket socket, ConnectionTarget target, string userPassword,
+            KdbTlsOptions tlsOptions, TaskCompletionSource<(Stream Stream, byte Version, bool IsLoopback)> result)
         {
             try
             {
@@ -315,34 +500,47 @@ namespace kx
                 {
                     if (result.Task.IsCompleted)
                         return;
-                    if (uds)
-                        await socket.ConnectAsync(UnixEndpoint(host)).ConfigureAwait(false);
+                    if (target.UsesUnixSocket)
+                        await socket.ConnectAsync(UnixEndpoint(target.Host)).ConfigureAwait(false);
                     else
-                        await socket.ConnectAsync(host, port).ConfigureAwait(false);
+                        await socket.ConnectAsync(target.Host, target.Port).ConfigureAwait(false);
 
                     stream = new NetworkStream(socket);
                     if (tlsOptions != null && tlsOptions.Enabled)
                     {
                         var ssl = CreateTlsStream(stream, tlsOptions);
                         stream = ssl;
-                        await ssl.AuthenticateAsClientAsync(tlsOptions.TargetHost ?? host,
+                        await ssl.AuthenticateAsClientAsync(tlsOptions.TargetHost ?? target.Host,
                             tlsOptions.ClientCertificates, tlsOptions.EnabledSslProtocols ?? SslProtocols.None,
                             CheckRevocation(tlsOptions)).ConfigureAwait(false);
                     }
 
                     byte[] login = EncodeLogin(userPassword);
+#if NETSTANDARD2_1_OR_GREATER || NETCOREAPP3_0_OR_GREATER
+                    await stream.WriteAsync(login.AsMemory()).ConfigureAwait(false);
+                    int bytesRead = await stream.ReadAsync(login.AsMemory(0, 1)).ConfigureAwait(false);
+#else
                     await stream.WriteAsync(login, 0, login.Length).ConfigureAwait(false);
-                    if (await stream.ReadAsync(login, 0, 1).ConfigureAwait(false) != 1)
+                    int bytesRead = await stream.ReadAsync(login, 0, 1).ConfigureAwait(false);
+#endif
+                    if (bytesRead != 1)
                         throw new KException("access");
-                    if (result.TrySetResult(new c(socket, stream, maxBufferSize, login[0], uds)))
+                    if (result.TrySetResult((stream, login[0], IsLocalSocket(socket, target.UsesUnixSocket))))
                         stream = null; // Ownership passed to the caller.
                 }
                 finally
                 {
+#if NETSTANDARD2_1_OR_GREATER || NETCOREAPP3_0_OR_GREATER
+                    if (stream != null)
+                        await stream.DisposeAsync().ConfigureAwait(false);
+#else
                     stream?.Dispose();
+#endif
                 }
             }
+#pragma warning disable CA1031 // Forward any setup error, including exceptions from caller callbacks.
             catch (Exception error)
+#pragma warning restore CA1031
             {
                 // A late failure is observed here even if the caller has already timed out.
                 result.TrySetException(error);
@@ -423,166 +621,6 @@ namespace kx
             encoding.GetBytes(login, 0, login.Length, bytes, 0);
             return bytes;
         }
-
-        /// <summary>
-        /// Initialises a new instance of <see cref="c" /> with a specified host and port 
-        /// to connect to, a username/password for authentication, an optional maximum buffersize and
-        /// an optional flag indicating whether to use TLS.
-        /// The maximum transmissible message size is 2GB due to a limitation with the maximum array size in C sharp, 
-        /// therefore <a href="https://code.kx.com/q/basics/ipc/#handshake">capability 3</a> will be used within the kdb+ handshake.
-        /// </summary>
-        /// <param name="host">The host to connect to.</param>
-        /// <param name="port">The port to connect to.</param>
-        /// <param name="userPassword">The username and passsword, as "username:password" for remote authorisation.</param>
-        /// <param name="maxBufferSize">The maximum buffer size, default is 65536.</param>
-        /// <param name="useTLS">A boolean flag indicating whether or not TLS authentication is enabled, default is false.</param>
-        /// <param name="ipVersionPreference">The IP address family preference to use when establishing a TCP connection.</param>
-        /// <exception cref="ArgumentNullException"><paramref name="host" /> or <paramref name="userPassword" /> was null.</exception>
-        /// <exception cref="ArgumentOutOfRangeException"><paramref name="port" /> must be between <see cref="System.Net.IPEndPoint.MinPort" /> and <see cref="System.Net.IPEndPoint.MaxPort" /></exception>
-        /// <exception cref="KException">Unable to connect to KDB+ process, access denied or process unavailable.</exception>
-        public c(
-            string host,
-            int port,
-            string userPassword,
-            int maxBufferSize = DefaultMaxBufferSize,
-            bool useTLS = false,
-            IpVersionPreference ipVersionPreference = IpVersionPreference.IPv4)
-            : this(host, port, userPassword, maxBufferSize, useTLS ? KdbTls.Default(host) : KdbTlsOptions.Disabled, false, ipVersionPreference)
-        {
-        }
-
-        /// <param name="host">The hostname or IP address of the KDB+ server.</param>
-        /// <param name="port">The TCP port of the KDB+ server.</param>
-        /// <param name="userPassword">The username/password string used for authentication.</param>
-        /// <param name="maxBufferSize">The maximum buffer size used for IPC messages.</param>
-        /// <param name="tlsOptions">The TLS options to use for the connection.</param>
-        /// <param name="ipVersionPreference">The IP address family preference to use when establishing a TCP connection.</param>
-        /// <exception cref="ArgumentNullException">
-        /// <paramref name="host"/> or <paramref name="userPassword"/> was null.
-        /// </exception>
-        /// <exception cref="ArgumentOutOfRangeException">
-        /// <paramref name="port"/> must be between <see cref="IPEndPoint.MinPort"/> and
-        /// <see cref="IPEndPoint.MaxPort"/>.
-        /// </exception>
-        /// <exception cref="KException">
-        /// Unable to connect to the KDB+ process, access denied, or process unavailable.
-        /// </exception>
-        public c(
-            string host,
-            int port,
-            string userPassword,
-            int maxBufferSize,
-            KdbTlsOptions tlsOptions,
-            IpVersionPreference ipVersionPreference = IpVersionPreference.IPv4)
-            : this(host,port,userPassword,maxBufferSize,tlsOptions ?? KdbTlsOptions.Disabled,false,ipVersionPreference)
-        {
-        }
-
-        /// <summary>
-        /// Initialises a new instance of <see cref="c" /> using a Unix Domain Socket connection. 
-        /// The maximum transmissible message size is 2GB due to a limitation with the maximum array size in C sharp, 
-        /// therefore <a href="https://code.kx.com/q/basics/ipc/#handshake">capability 3</a> will be used within the kdb+ handshake.
-        /// </summary>
-        /// <param name="file">uds file e.g. "/tmp/kx.5010" is the default with kdb+ listening on port 5010</param>
-        /// <param name="userPassword">The username and passsword, as "username:password" for remote authorisation.</param>
-        /// <param name="maxBufferSize">The maximum buffer size, default is 65536.</param>
-        /// <param name="ipVersionPreference">The IP address family preference to use when establishing a TCP connection.</param>
-        /// <exception cref="ArgumentNullException"><paramref name="file" /> or <paramref name="userPassword" /> was null.</exception>
-        /// <exception cref="KException">Unable to connect to KDB+ process, access denied or process unavailable.</exception>
-        /// <exception cref="PlatformNotSupportedException">The current OS does not support Unix Domain Sockets</exception>
-        public c(
-            string file,
-            string userPassword,
-            int maxBufferSize = DefaultMaxBufferSize,
-            IpVersionPreference ipVersionPreference = IpVersionPreference.IPv4)
-            : this(file, 0, userPassword, maxBufferSize, KdbTlsOptions.Disabled, true, ipVersionPreference)
-        {
-        }
-
-        /// <summary>
-        /// Initialises a new instance of <see cref="c"/> using a Unix Domain Socket connection,
-        /// a username/password for authentication, a maximum buffer size, and explicit TLS options.
-        /// </summary>
-        /// <param name="file">The Unix Domain Socket file path.</param>
-        /// <param name="userPassword">The username/password string used for authentication.</param>
-        /// <param name="maxBufferSize">The maximum buffer size used for IPC messages.</param>
-        /// <param name="tlsOptions">The TLS options to use for the connection.</param>
-        /// <param name="ipVersionPreference">The IP address family preference to use when establishing a TCP connection.</param>
-        /// <exception cref="ArgumentNullException">
-        /// <paramref name="file"/> or <paramref name="userPassword"/> was null.
-        /// </exception>
-        /// <exception cref="KException">
-        /// Unable to connect to the KDB+ process, access denied, or process unavailable.
-        /// </exception>
-        /// <exception cref="PlatformNotSupportedException">
-        /// The current operating system does not support Unix Domain Sockets.
-        /// </exception>
-        public c(
-            string file,
-            string userPassword,
-            int maxBufferSize,
-            KdbTlsOptions tlsOptions,
-            IpVersionPreference ipVersionPreference = IpVersionPreference.IPv4)
-            : this(file, 0, userPassword, maxBufferSize, tlsOptions ?? KdbTlsOptions.Disabled, true, ipVersionPreference)
-        {
-        }
-
-        /// <summary>
-        /// Initialises a new instance of <see cref="c"/>
-        /// </summary>
-        /// <remarks>
-        /// Parameterless constructor intended for unit-testing only and access to global members.
-        /// </remarks>
-        protected c()
-        {
-            _maxBufferSize = DefaultMaxBufferSize;
-            _versionNumber = 3;
-        }
-
-        /// <summary>
-        /// Initialises a new instance of <see cref="c"/> with a specified
-        /// KDB+ version number.
-        /// </summary>
-        /// <param name="versionNumber">The KDB+ version number to use for testing.</param>
-        /// <remarks>
-        /// Test constructor intended for unit-testing only, keep internal.
-        /// </remarks>
-        internal c(int versionNumber)
-        {
-            _maxBufferSize = DefaultMaxBufferSize;
-            _versionNumber = versionNumber;
-        }
-
-        /// <summary>
-        /// Initialises a new instance of <see cref="c"/> with a specified 
-        /// client-stream.
-        /// </summary>
-        /// <param name="clientStream">The client-stream.</param>
-        /// <remarks>
-        /// Test constructor intended for unit-testing only, keep internal.
-        /// </remarks>
-        internal c(Stream clientStream)
-            : this(clientStream, 3)
-        {
-
-        }
-
-        /// <summary>
-        /// Initialises a new instance of <see cref="c"/> with a specified 
-        /// client-stream and version-number.
-        /// </summary>
-        /// <param name="clientStream">The client-stream.</param>
-        /// <param name="versionNumber">The KDB+ version number to use for testing.</param>
-        /// <remarks>
-        /// Test constructor intended for unit-testing only, keep internal.
-        /// </remarks>
-        internal c(Stream clientStream, int versionNumber)
-        {
-            _clientStream = clientStream;
-            _maxBufferSize = DefaultMaxBufferSize;
-            _versionNumber = versionNumber;
-        }
-
 
         /// <summary>
         /// Gets or sets whether or not the resulting byte array is compressed.

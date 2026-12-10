@@ -41,13 +41,13 @@ namespace kx.Test.Connection
             return peer;
         }
 
-        private static void ReadLogin(Stream stream, string user)
+        private static void ReadLogin(NetworkStream stream, string user)
         {
             foreach (byte expected in Encoding.ASCII.GetBytes(user + "\u0003\0"))
                 Assert.AreEqual((int)expected, stream.ReadByte());
         }
 
-        private static void AssertDisconnected(Stream stream)
+        private static void AssertDisconnected(NetworkStream stream)
         {
             try
             {
@@ -98,7 +98,7 @@ namespace kx.Test.Connection
         }
 
         [Test]
-        public void SetupDeadlineAndTokenDoNotAffectEstablishedConnection()
+        public async Task SetupDeadlineAndTokenDoNotAffectEstablishedConnection()
         {
             using (var cancel = new CancellationTokenSource())
             {
@@ -111,12 +111,20 @@ namespace kx.Test.Connection
                     stream.WriteByte(3);
                     using (var connection = Finish(attempt))
                     {
+#if NET8_0_OR_GREATER
+                        await cancel.CancelAsync();
+#else
                         cancel.Cancel();
-                        Thread.Sleep(timeout + TimeSpan.FromMilliseconds(100));
+#endif
+                        await Task.Delay(timeout + TimeSpan.FromMilliseconds(100));
                         using (var codec = new c(3))
                         {
                             var reply = codec.Serialize(2, 42);
-                            stream.Write(reply, 0, reply.Length);
+#if NETCOREAPP3_1_OR_GREATER
+                            await stream.WriteAsync(reply.AsMemory(), CancellationToken.None);
+#else
+                            await stream.WriteAsync(reply, 0, reply.Length, CancellationToken.None);
+#endif
                         }
                         Assert.AreEqual(42, Finish(connection.kAsync()));
                     }
@@ -177,8 +185,9 @@ namespace kx.Test.Connection
         public void FactoryCompletesTlsLogin()
         {
             using (var server = new TestableTlsServer())
-            using (c.Connect("localhost", server.Port, "user", Guard, tlsOptions: KdbTls.Insecure("localhost")))
+            using (var connection = c.Connect("localhost", server.Port, "user", Guard, tlsOptions: KdbTls.Insecure("localhost")))
             {
+                Assert.IsNotNull(connection);
             }
         }
 
@@ -234,8 +243,9 @@ namespace kx.Test.Connection
                 Assert.Ignore("Unix-domain sockets are unavailable.");
 #endif
             using (var server = new TestableUnixDomainSocketServer())
-            using (c.Connect(server.SocketPath, "user", Guard))
+            using (var connection = c.Connect(server.SocketPath, "user", Guard))
             {
+                Assert.IsNotNull(connection);
             }
         }
 #else
